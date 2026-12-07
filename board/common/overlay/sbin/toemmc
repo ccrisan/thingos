@@ -24,6 +24,7 @@ function msg() {
 }
 
 NET_CONFIG_FILES=(
+    captive-portal.conf
     dnsmasq.conf
     hostapd.conf
     static_ip.conf
