@@ -52,7 +52,15 @@ function start() {
 function stop() {
     msg_begin "Stopping hostapd"
     # Kill by pid, so that other hostapd instances (e.g. qtoggleserver's) are left alone
-    test -s ${PID_FILE} && kill $(cat ${PID_FILE}) &>/dev/null
+    pid=$(cat ${PID_FILE} 2>/dev/null)
+    if [[ -n "${pid}" ]] && kill ${pid} &>/dev/null; then
+        # hostapd takes a moment to exit, so wait for it to avoid an overlap on restart
+        count=0
+        while kill -0 ${pid} &>/dev/null && [[ ${count} -lt 5 ]]; do
+            sleep 1
+            count=$((count + 1))
+        done
+    fi
     rm -f ${PID_FILE}
     msg_done
 }
