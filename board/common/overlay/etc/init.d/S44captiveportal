@@ -17,6 +17,8 @@ TIMEOUT_PID_FILE="${RUN_DIR}/timeout.pid"
 RUNNING_FILE="${RUN_DIR}/running"
 
 INPUT_VALUE_FILE=/tmp/.captive_portal_button_input
+# Outside RUN_DIR, because the watchers outlive the portal
+WATCHERS_PID_FILE="/var/run/captive-portal-watchers.pid"
 
 test -x ${HOSTAPD} || exit 0
 test -n "${OS_VERSION}" || source /etc/init.d/base
@@ -27,6 +29,16 @@ source ${CONF}
 
 function log() {
     logger -t captive-portal "$1"
+}
+
+function kill_tree() {
+    # Kills each pid and its descendants. Children are listed before the kill, since they move to init after it.
+    local pid children
+    for pid in "$@"; do
+        children=$(ps -o pid,ppid | awk -v p=${pid} '$2 == p {print $1}')
+        kill ${pid} &>/dev/null
+        kill_tree ${children}
+    done
 }
 
 function running() {
@@ -166,7 +178,7 @@ function stop_portal() {
     test -d ${RUN_DIR} || return 0
 
     # after_timeout removes its own pid file first, so the sleeper never kills itself here
-    test -s ${TIMEOUT_PID_FILE} && kill $(cat ${TIMEOUT_PID_FILE}) &>/dev/null
+    test -s ${TIMEOUT_PID_FILE} && kill_tree $(cat ${TIMEOUT_PID_FILE})
 
     pids=$(cat ${HOSTAPD_PID_FILE} ${DNSMASQ_PID_FILE} 2>/dev/null)
     if [[ -n "${pids}" ]]; then
@@ -221,9 +233,11 @@ function start() {
 
     if [[ -n "${CAPTIVE_PORTAL_START_INPUT}" ]]; then
         watch_input &
+        echo $! >> ${WATCHERS_PID_FILE}
     fi
     if [[ -n "${CAPTIVE_PORTAL_START_GPIO}" ]] || [[ -n "${CAPTIVE_PORTAL_START_INPUT}" ]]; then
         watch_button &
+        echo $! >> ${WATCHERS_PID_FILE}
     fi
 
     if [[ -z "${CAPTIVE_PORTAL_CONFIGURED_CMD}" ]]; then
@@ -257,9 +271,9 @@ function start() {
 function stop() {
     msg_begin "Stopping captive portal"
     stop_portal
-    # Match the process name, not the command line, so a calling shell that mentions us survives
-    pids=$(pidof -o $$ $(basename $0))
-    test -n "${pids}" && kill ${pids} &>/dev/null
+    # Use pids, not names: /sbin/service sources this script, so $0 isn't reliable
+    test -s ${WATCHERS_PID_FILE} && kill_tree $(cat ${WATCHERS_PID_FILE})
+    rm -f ${WATCHERS_PID_FILE}
     msg_done
 }
 
