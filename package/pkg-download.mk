@@ -21,6 +21,8 @@ export LOCALFILES := $(call qstrip,$(BR2_LOCALFILES))
 # download backend:
 BR_FMT_VERSION_git = -br1
 BR_FMT_VERSION_svn = -br2
+# Same as upstream, since go vendoring here makes the same archives
+BR_FMT_VERSION_go = -go2
 
 DL_WRAPPER = support/download/dl-wrapper
 

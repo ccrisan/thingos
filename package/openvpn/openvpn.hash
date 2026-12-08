@@ -1,3 +1,4 @@
-# Locally calculated after checking signature
-sha256  56c0dcd27ab938c4ad07469c86eb8b7408ef64c3e68f98497db8c03f11792436  openvpn-2.5.4.tar.xz
-sha256  1fcb78d7e478bb8a9408010bdc91b36e213b1facfad093df3f7ce7e28af19043  COPYRIGHT.GPL
+# Locally calculated after checking signature from
+# https://build.openvpn.net/downloads/releases/openvpn-2.6.23.tar.gz.asc
+sha256  4041c709162bec1325abf5aa8cf27a255cc477c634b15ee310411c701fc40a96  openvpn-2.6.23.tar.gz
+sha256  edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6  COPYRIGHT.GPL

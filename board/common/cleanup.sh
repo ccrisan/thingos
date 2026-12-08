@@ -197,14 +197,17 @@ rm -f ${TARGET}/etc/init.d/S15watchdog
 rm -f ${TARGET}/etc/init.d/S20urandom
 rm -f ${TARGET}/etc/init.d/S21rngd
 rm -f ${TARGET}/etc/init.d/S30cgroupfs
+rm -f ${TARGET}/etc/init.d/S30dbus-daemon
 rm -f ${TARGET}/etc/init.d/S35iptables
 rm -f ${TARGET}/etc/init.d/S40bluetooth
 rm -f ${TARGET}/etc/init.d/S40bluetoothd
+rm -f ${TARGET}/etc/init.d/S41ifplugd
 rm -f ${TARGET}/etc/init.d/S45connman
 rm -f ${TARGET}/etc/init.d/S48sntp
 rm -f ${TARGET}/etc/init.d/S49ntp
 rm -f ${TARGET}/etc/init.d/S49chrony
 rm -f ${TARGET}/etc/init.d/S50avahi-daemon
+rm -f ${TARGET}/etc/init.d/S50crond
 rm -f ${TARGET}/etc/init.d/S50sshd
 rm -f ${TARGET}/etc/init.d/S50proftpd
 rm -f ${TARGET}/etc/init.d/S50postgresql
@@ -213,6 +216,7 @@ rm -f ${TARGET}/etc/init.d/S60openvpn
 rm -f ${TARGET}/etc/init.d/S80dhcp-relay
 rm -f ${TARGET}/etc/init.d/S80dhcp-server
 rm -f ${TARGET}/etc/init.d/S80dnsmasq
+rm -f ${TARGET}/etc/init.d/S90httpd
 rm -f ${TARGET}/etc/init.d/S91smb
 
 # other unwanted stuff
