@@ -449,6 +449,8 @@ KERNEL_ARCH := $(shell echo "$(ARCH)" | sed -e "s/-.*//" \
 	-e s/sh.*/sh/ \
 	-e s/s390x/s390/ \
 	-e s/microblazeel/microblaze/)
+# Same as KERNEL_ARCH here; newer Buildroot packages (busybox) use this name
+NORMALIZED_ARCH := $(KERNEL_ARCH)
 
 ZCAT := $(call qstrip,$(BR2_ZCAT))
 BZCAT := $(call qstrip,$(BR2_BZCAT))
