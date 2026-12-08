@@ -1,0 +1,38 @@
+#!/bin/bash
+
+# Adds an apN interface for each wlanN. Safe to run more than once.
+
+test -n "${OS_DEBUG}" || source /etc/init.d/os_conf
+
+rfkill unblock wlan &>/dev/null
+
+# wait up to 5 seconds for interfaces
+count=0
+ifaces=${OS_WLAN}
+test -n "${OS_WLAN1}" && ifaces+=" ${OS_WLAN1}"
+while true; do
+    ok=false
+    for iface in ${ifaces}; do
+        ifconfig ${iface} &>/dev/null && ok=true
+    done
+    test ${ok} == true && break
+    sleep 1
+    count=$((${count} + 1))
+    if [[ ${count} -ge 5 ]]; then
+        logger -t apifaces "no AP interfaces"
+        exit 1
+    fi
+done
+
+wifi_ifaces=$(ip link | grep -oE 'wlan[[:digit:]]')
+ap_ifaces=""
+for iface in ${wifi_ifaces}; do
+    ip link set ${iface} up
+    ap_iface=ap${iface: -1}
+    if iw dev ${iface} interface add ${ap_iface} type __ap &>/dev/null; then
+        ap_ifaces+="${ap_iface} "
+    fi
+done
+
+test -n "${ap_ifaces}" && logger -t apifaces "created interfaces: ${ap_ifaces}"
+exit 0

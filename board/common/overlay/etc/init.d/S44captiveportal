@@ -1,0 +1,297 @@
+#!/bin/bash
+
+CONF="/etc/captive-portal.conf"
+
+HOSTAPD="/usr/sbin/hostapd"
+DNSMASQ="/usr/sbin/dnsmasq"
+HOSTAPD_LOG="/var/log/hostapd.log"
+DNSMASQ_LOG="/var/log/dnsmasq.log"
+
+RUN_DIR="/var/run/captive-portal"
+HOSTAPD_CONF="${RUN_DIR}/hostapd.conf"
+HOSTAPD_PID_FILE="${RUN_DIR}/hostapd.pid"
+DNSMASQ_CONF="${RUN_DIR}/dnsmasq.conf"
+DNSMASQ_PID_FILE="${RUN_DIR}/dnsmasq.pid"
+LEASES_FILE="${RUN_DIR}/dnsmasq.leases"
+TIMEOUT_PID_FILE="${RUN_DIR}/timeout.pid"
+RUNNING_FILE="${RUN_DIR}/running"
+
+INPUT_VALUE_FILE=/tmp/.captive_portal_button_input
+# Outside RUN_DIR, because the watchers outlive the portal
+WATCHERS_PID_FILE="/var/run/captive-portal-watchers.pid"
+
+test -x ${HOSTAPD} || exit 0
+test -n "${OS_VERSION}" || source /etc/init.d/base
+
+# Must come after base, since its defaults use OS_AP, OS_PREFIX and BOARD_SN
+source ${CONF}
+
+
+function log() {
+    logger -t captive-portal "$1"
+}
+
+function kill_tree() {
+    # Kills each pid and its descendants. Children are listed before the kill, since they move to init after it.
+    local pid children
+    for pid in "$@"; do
+        children=$(ps -o pid,ppid | awk -v p=${pid} '$2 == p {print $1}')
+        kill ${pid} &>/dev/null
+        kill_tree ${children}
+    done
+}
+
+function running() {
+    # Pid files can be stale (dnsmasq doesn't remove its own), so only trust the flag file
+    test -f ${RUNNING_FILE}
+}
+
+function get_button_value() {
+    if [[ -n "${CAPTIVE_PORTAL_START_GPIO}" ]]; then
+        gpio.sh ${CAPTIVE_PORTAL_START_GPIO}
+    elif [[ -s "${INPUT_VALUE_FILE}" ]]; then
+        cat ${INPUT_VALUE_FILE}
+    else
+        expr ${CAPTIVE_PORTAL_START_LEVEL} - 1
+    fi
+}
+
+function read_input() {
+    value=$(od -N 32 -v -t x2 /dev/input/${CAPTIVE_PORTAL_START_INPUT} | grep -E "^0000000 " | cut -d ' ' -f 8)
+    printf "%d" "${value:-0}"
+}
+
+function watch_input() {
+    expr ${CAPTIVE_PORTAL_START_LEVEL} - 1 > ${INPUT_VALUE_FILE}
+    while true; do
+        if value=$(read_input); then
+            echo ${value} > ${INPUT_VALUE_FILE}
+        else
+            sleep 1
+        fi
+    done
+}
+
+function watch_button() {
+    count=0
+    while true; do
+        sleep 1
+        if [[ $(get_button_value) == ${CAPTIVE_PORTAL_START_LEVEL} ]]; then
+            count=$((count + 1))
+            log "button pressed (count=${count})"
+        else
+            if [[ ${count} -gt 0 ]]; then
+                log "button released"
+            fi
+            count=0
+        fi
+        if [[ ${count} -ge ${CAPTIVE_PORTAL_START_HOLD_SECONDS} ]]; then
+            count=0
+            if running; then
+                log "button held, stopping captive portal"
+                stop_portal
+            else
+                log "button held, starting captive portal"
+                start_portal
+            fi
+        fi
+    done
+}
+
+function write_confs() {
+    mkdir -p ${RUN_DIR}
+
+    cat > ${HOSTAPD_CONF} <<EOF
+interface=${CAPTIVE_PORTAL_IFACE}
+ssid=${CAPTIVE_PORTAL_SSID}
+channel=1
+driver=nl80211
+hw_mode=g
+ieee80211n=1
+ieee80211ac=1
+EOF
+    if [[ -n "${CAPTIVE_PORTAL_PSK}" ]]; then
+        cat >> ${HOSTAPD_CONF} <<EOF
+wpa=2
+wpa_key_mgmt=WPA-PSK
+wpa_passphrase=${CAPTIVE_PORTAL_PSK}
+EOF
+    fi
+
+    cat > ${DNSMASQ_CONF} <<EOF
+interface=${CAPTIVE_PORTAL_IFACE}
+dhcp-range=${CAPTIVE_PORTAL_DHCP_RANGE}
+dhcp-leasefile=${LEASES_FILE}
+address=/#/${CAPTIVE_PORTAL_IP}
+EOF
+
+    # A fresh lease file means old sessions can't count as a connected client
+    rm -f ${LEASES_FILE}
+}
+
+function start_portal() {
+    running && return 0
+
+    psk_len=${#CAPTIVE_PORTAL_PSK}
+    if [[ ${psk_len} -gt 0 ]] && [[ ${psk_len} -lt 8 || ${psk_len} -gt 63 ]]; then
+        log "PSK must have 8 to 63 characters, not starting"
+        return 1
+    fi
+
+    # Another AP, such as qtoggleserver's discovery AP, would clash with ours
+    if pidof $(basename ${HOSTAPD}) $(basename ${DNSMASQ}) &>/dev/null; then
+        log "hostapd or dnsmasq already running, not starting"
+        return 1
+    fi
+
+    write_confs
+
+    /etc/init.d/S35wifi stop &>/dev/null
+    panic inhibit
+
+    iface=${CAPTIVE_PORTAL_IFACE}
+    log "starting on ${iface}"
+
+    iwconfig ${iface} power off &> /dev/null
+    iw ${iface} set power_save off &> /dev/null
+    ${HOSTAPD} ${HOSTAPD_CONF} &> ${HOSTAPD_LOG} &
+    echo $! > ${HOSTAPD_PID_FILE}
+
+    # hostapd resets the interface IP while it starts
+    sleep 1
+    ifconfig ${iface} ${CAPTIVE_PORTAL_IP} netmask 255.255.255.0
+
+    if ! ${DNSMASQ} -C ${DNSMASQ_CONF} -x ${DNSMASQ_PID_FILE} --log-facility=${DNSMASQ_LOG}; then
+        log "failed to start dnsmasq"
+        stop_portal
+        return 1
+    fi
+
+    touch ${RUNNING_FILE}
+    log "started"
+}
+
+function stop_portal() {
+    # Local, so the button watcher's own count is left alone
+    local count pids
+
+    test -d ${RUN_DIR} || return 0
+
+    # after_timeout removes its own pid file first, so the sleeper never kills itself here
+    test -s ${TIMEOUT_PID_FILE} && kill_tree $(cat ${TIMEOUT_PID_FILE})
+
+    pids=$(cat ${HOSTAPD_PID_FILE} ${DNSMASQ_PID_FILE} 2>/dev/null)
+    if [[ -n "${pids}" ]]; then
+        kill ${pids} &>/dev/null
+        # Wait for the daemons to exit, so that a quick restart doesn't see them as another AP
+        count=0
+        while kill -0 ${pids} &>/dev/null && [[ ${count} -lt 5 ]]; do
+            sleep 1
+            count=$((count + 1))
+        done
+    fi
+
+    ip addr flush dev ${CAPTIVE_PORTAL_IFACE} &>/dev/null
+    rm -rf ${RUN_DIR}
+    log "stopped"
+}
+
+function after_timeout() {
+    rm -f ${TIMEOUT_PID_FILE}
+    running || return
+
+    if [[ -s ${LEASES_FILE} ]]; then
+        log "client connected within timeout, keeping captive portal on"
+        return
+    fi
+
+    if [[ ${CAPTIVE_PORTAL_TIMEOUT_REBOOT} == true ]]; then
+        log "rebooting on timeout"
+        reboot
+    else
+        log "stopping on timeout"
+        stop_portal
+    fi
+}
+
+function start() {
+    /etc/init.d/apifaces
+
+    test "${CAPTIVE_PORTAL_ENABLED}" == true || return 0
+    test -x ${DNSMASQ} || return 0
+
+    msg_begin "Starting captive portal"
+
+    # Two dnsmasq or hostapd instances would clash, so the plain services win
+    plain_conf=$(select_conf /etc/hostapd.conf /boot/hostapd.conf /data/etc/hostapd.conf || \
+                 select_conf /etc/dnsmasq.conf /boot/dnsmasq.conf /data/etc/dnsmasq.conf)
+    if [[ -n "${plain_conf}" ]]; then
+        log "${plain_conf} found, captive portal disabled"
+        msg_fail "disabled by ${plain_conf}"
+        return 1
+    fi
+
+    if [[ -n "${CAPTIVE_PORTAL_START_INPUT}" ]]; then
+        watch_input &
+        echo $! >> ${WATCHERS_PID_FILE}
+    fi
+    if [[ -n "${CAPTIVE_PORTAL_START_GPIO}" ]] || [[ -n "${CAPTIVE_PORTAL_START_INPUT}" ]]; then
+        watch_button &
+        echo $! >> ${WATCHERS_PID_FILE}
+    fi
+
+    if [[ -z "${CAPTIVE_PORTAL_CONFIGURED_CMD}" ]]; then
+        msg_done "button mode"
+        return 0
+    fi
+
+    if eval ${CAPTIVE_PORTAL_CONFIGURED_CMD} &>/dev/null; then
+        log "unit is configured"
+        msg_done "unit is configured"
+        return 0
+    fi
+
+    log "not configured, starting"
+    if ! start_portal; then
+        msg_fail
+        return 1
+    fi
+
+    if [[ ${CAPTIVE_PORTAL_TIMEOUT} -gt 0 ]]; then
+        log "will stop after ${CAPTIVE_PORTAL_TIMEOUT}s"
+        ( sleep ${CAPTIVE_PORTAL_TIMEOUT} && after_timeout ) &>/dev/null &
+        echo $! > ${TIMEOUT_PID_FILE}
+        msg_done "timeout mode"
+    else
+        log "will run indefinitely"
+        msg_done "always-on mode"
+    fi
+}
+
+function stop() {
+    msg_begin "Stopping captive portal"
+    stop_portal
+    # Use pids, not names: /sbin/service sources this script, so $0 isn't reliable
+    test -s ${WATCHERS_PID_FILE} && kill_tree $(cat ${WATCHERS_PID_FILE})
+    rm -f ${WATCHERS_PID_FILE}
+    msg_done
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+
+    stop)
+        stop
+        ;;
+
+    restart)
+        stop
+        start
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|restart}"
+        exit 1
+esac

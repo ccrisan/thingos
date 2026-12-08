@@ -4,44 +4,38 @@ SYS_CONF="/etc/dnsmasq.conf"
 BOOT_CONF="/boot/dnsmasq.conf"
 USER_CONF="/data/etc/dnsmasq.conf"
 
-CP_CONF="/etc/captive-portal.conf"
-
 LOG="/var/log/dnsmasq.log"
 PROG="/usr/sbin/dnsmasq"
+RUN_CONF="/var/run/dnsmasq.conf"
+PID_FILE="/var/run/dnsmasq.pid"
 
 test -x ${PROG} || exit 0
 test -n "${OS_VERSION}" || source /etc/init.d/base
 CONF=$(select_conf ${SYS_CONF} ${BOOT_CONF} ${USER_CONF})
 test -s "${CONF}" || exit 0
 
-source ${CP_CONF}
-
 
 function start() {
     msg_begin "Starting dnsmasq"
     
-    run_conf=/var/run/dnsmasq.conf
-
     # Replace placeholders
-    eval "echo \"$(cat ${CONF})\"" > ${run_conf}
+    eval "echo \"$(cat ${CONF})\"" > ${RUN_CONF}
 
-    ip=$(cat ${run_conf} | grep range | cut -d '=' -f 2 | cut -d '.' -f 1,2,3).1
-    iface=$(cat ${run_conf} | grep interface | cut -d '=' -f 2)
-    
-    if [[ "${CAPTIVE_PORTAL_ENABLED}" == true ]]; then
-        echo "address=/#/${ip}" >> ${run_conf}
-    fi
+    ip=$(cat ${RUN_CONF} | grep range | cut -d '=' -f 2 | cut -d '.' -f 1,2,3).1
+    iface=$(cat ${RUN_CONF} | grep interface | cut -d '=' -f 2)
     
     ifconfig ${iface} ${ip}
 
-    ${PROG} -C ${run_conf} --log-facility=${LOG}
+    ${PROG} -C ${RUN_CONF} -x ${PID_FILE} --log-facility=${LOG}
     test $? == 0 && msg_done || msg_fail
 }
 
 function stop() {
     msg_begin "Stopping dnsmasq"
-    killall -q $(basename ${PROG})
+    # Kill by pid, so that other dnsmasq instances (e.g. the captive portal's) are left alone
+    test -s ${PID_FILE} && kill $(cat ${PID_FILE}) &>/dev/null
     test $? == 0 && msg_done || msg_fail
+    rm -f ${PID_FILE}
 }
 
 case "$1" in
