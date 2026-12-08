@@ -23,28 +23,19 @@ test -n "${CLIENT_CONF}" || exit 0
 CONF=$(dirname ${CLIENT_CONF})
 
 
-running() {
-    (killall -0 openvpn && ip link show tun0) &> /dev/null
+run() {
+    test -x ${CONF}/prepare-conf.sh && ${CONF}/prepare-conf.sh ${CONF}
+    ${PROG} --config ${CONF}/client.conf --cd ${CONF} &>>${LOG} &
 }
 
 watch() {
     sleep ${NET_WATCH_DELAY}
-    
-    count=0
-    NET_WATCH_RETRIES=$((${NET_WATCH_RETRIES} - 1))
     while true; do
         sleep ${NET_WATCH_INTERVAL}
-        if running; then
-            count=0
-        else
-            if [[ ${count} -lt ${NET_WATCH_RETRIES} ]]; then
-                logger -t openvpn "dead"
-                count=$((${count} + 1))
-                continue
-            else
-                panic action openvpn "service dead"
-                break
-            fi
+        # openvpn retries the server by itself, so only restart it if it exits
+        if ! killall -0 openvpn &>/dev/null; then
+            logger -t openvpn "dead, restarting"
+            run
         fi
     done
 }
@@ -53,8 +44,7 @@ start() {
     msg_begin "Starting openvpn"
     modprobe tun &>/dev/null
 
-    test -x ${CONF}/prepare-conf.sh && ${CONF}/prepare-conf.sh ${CONF}
-    ${PROG} --config ${CONF}/client.conf --cd ${CONF} &>>/var/log/openvpn.log &
+    run
     test $? == 0 && msg_done || msg_fail
     
     if [[ "${LINK_WATCH}" == "true" ]]; then
