@@ -215,7 +215,7 @@ function after_timeout() {
 }
 
 function start() {
-    create_ap_ifaces
+    /etc/init.d/apifaces
 
     test "${CAPTIVE_PORTAL_ENABLED}" == true || return 0
     test -x ${DNSMASQ} || return 0

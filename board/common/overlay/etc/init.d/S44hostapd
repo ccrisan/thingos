@@ -30,7 +30,7 @@ function assign_iface_ip() {
 function start() {
     msg_begin "Starting hostapd"
 
-    create_ap_ifaces
+    /etc/init.d/apifaces
 
     # Replace placeholders
     eval "echo \"$(cat ${CONF})\"" > ${RUN_CONF}
